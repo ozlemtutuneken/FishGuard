@@ -1,0 +1,69 @@
+# Build folders
+_build/
+build/
+Debug/
+Release/
+cmake-build-*/
+
+# Compiled files
+*.exe
+*.dll
+*.o
+*.obj
+*.a
+*.lib
+*.pdb
+
+# CMake generated files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+
+# Eclipse
+.settings/
+.project
+.cproject
+
+# Other IDEs
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Operating system / temporary files
+.DS_Store
+Thumbs.db
+*.swp
+
+# Unused GlistEngine template folders
+_macos/
+assets/databases/
+assets/files/
+assets/mipmaps/
+assets/models/
+assets/shaders/
+assets/textures/
+assets/videos/
+
+# Template placeholder files
+**/putyour*.txt
+
+# Unused fonts
+assets/fonts/FreeSans*.ttf
+
+# Original cat sprite sheets - keep License.txt and Contact.txt
+assets/images/oyun/character/cat/FreeCatCharacterAnimations/*.png
+
+# Original / unused fish asset sheets
+assets/images/oyun/character/fish/A - Salt Water/
+assets/images/oyun/character/fish/C - Misc/
+assets/images/oyun/character/fish/SAMPLE*.png
+
+# Unused test fish images
+assets/images/oyun/character/fish/fishs/jyut5u7jy65u.png
+assets/images/oyun/character/fish/fishs/t4y6y.png
+assets/images/oyun/character/fish/fishs/u6r45yu65u7.png
+assets/images/oyun/character/fish/fishs/y5yu75y.png
+assets/images/oyun/character/fish/fishs/y64y64.png
