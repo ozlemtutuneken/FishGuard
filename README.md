@@ -4,6 +4,20 @@ A 2D pixel-style arcade game developed in C++ using GlistEngine.
 
 The player controls a cat, catches fish to earn points, and avoids bombs and fishbones while the difficulty gradually increases.
 
+## Screenshots
+
+### Gameplay
+
+![Cat & Fish Gameplay](screenshots/gameplay.png)
+
+### Main Menu
+
+![Cat & Fish Main Menu](screenshots/menu.png)
+
+### Developer Mode
+
+![Cat & Fish Developer Mode](screenshots/debug-mode.png)
+
 ## Gameplay
 
 - Catch a fish: **+10 points**
