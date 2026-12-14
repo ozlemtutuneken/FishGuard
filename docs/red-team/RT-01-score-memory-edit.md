@@ -60,19 +60,29 @@ WriteProcessMemory(address, 9999)
 .\cheats\score_trainer\build.ps1
 .\cheats\score_trainer\score_trainer.exe        # with the game running
 
-> scan 10          # after catching the first fish
-> next 20          # after the second fish
-> next 30          # until 1 candidate is left
+> hunt 10          # score on screen; then just keep playing
+  candidates: 214 | changed like a score 2+ times: 0
+  ...
+FOUND the score at 0x... (current value 30).
 > set 9999
 > freeze 9999 30   # bombs can't reduce it for 30 s
 ```
 
+`hunt` is a **behavioral scan**. The game never pauses, so the classic
+"change the value, stop, type `next`" loop is hard to time. Instead, the trainer
+polls every candidate about every 15 ms and drops any address that changes in a
+way a score cannot (+1 frame counters, float bits, ...). The real score is the one
+address that changes by +10, −5 or −2 at least twice. The classic
+`scan` / `next <value>` commands are still available.
+
 **Tip:** do **not** scan for `0` in the menu. Zero is everywhere: a test scan
 matched about 53 million addresses in about 400 MB of heap.
 
-**Verified:** against `test_target.exe` (a heap int, 1337 → 4242), `scan 1337`
-→ `next 4242` found exactly one address, and `set 9999` changed the target's
-final value to 9999. Attaching to and scanning the real game also works
+**Verified:** against `test_target.exe`, `scan 1337` → `next 4242` found
+exactly one address and `set 9999` changed it. In a second version of the
+target, the score goes up by +10 each second next to two decoy ints: one is a
++1 counter, the other never changes. `hunt 1337` found the score after two
+changes, and `set 9999` took effect: the target's next +10 printed 10009. Attaching to and scanning the real game also works
 (75 regions, about 408 MB).
 
 ## 5. Exercise: what is next to the score?

@@ -20,6 +20,10 @@
  * Commands:
  *   scan <int>             first scan
  *   next <int>             filter candidates by new value
+ *   hunt <int> [sec]       scan, then watch while you play normally: keeps
+ *                          only addresses whose changes look like score
+ *                          changes (+10 fish, -5 bomb, -2 fishbone). No need
+ *                          to pause the game. Default 120 s.
  *   list                   show candidates (max 20)
  *   set <int>              write value to all candidates (if <= 10)
  *   freeze <int> <sec>     keep writing value for <sec> seconds
@@ -118,6 +122,22 @@ static bool writeInt(HANDLE proc, uintptr_t addr, int32_t value) {
 	return WriteProcessMemory(proc, reinterpret_cast<LPVOID>(addr), &value, sizeof(value), &written) && written == sizeof(value);
 }
 
+static bool processExited(HANDLE proc) {
+	return WaitForSingleObject(proc, 0) == WAIT_OBJECT_0;
+}
+
+// Score deltas the game can produce in one poll: fish +10, bomb -5,
+// fishbone -2, and combinations of two events landing in the same poll.
+static bool isScoreDelta(int32_t d) {
+	static const int32_t allowed[] = {10, -5, -2, 20, 8, 5, -7, -10, -4, 3};
+	for(int32_t a : allowed) {
+		if(d == a) {
+			return true;
+		}
+	}
+	return false;
+}
+
 static void printCandidates(HANDLE proc, const std::vector<uintptr_t>& cands) {
 	std::printf("%zu candidate(s).\n", cands.size());
 	size_t shown = cands.size() < 20 ? cands.size() : 20;
@@ -143,12 +163,12 @@ int main(int argc, char** argv) {
 		return 1;
 	}
 
-	HANDLE proc = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, pid);
+	HANDLE proc = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION | SYNCHRONIZE, FALSE, pid);
 	if(!proc) {
 		std::printf("OpenProcess failed (error %lu).\n", GetLastError());
 		return 1;
 	}
-	std::printf("Attached to PID %lu. Type 'scan <score>' to begin.\n", pid);
+	std::printf("Attached to PID %lu. Type 'hunt <score on screen>' to begin.\n", pid);
 
 	std::vector<uintptr_t> cands;
 	std::string line;
@@ -171,7 +191,14 @@ int main(int argc, char** argv) {
 
 		if(cmd == "quit" || cmd == "exit") {
 			break;
-		} else if(cmd == "scan") {
+		}
+
+		if(processExited(proc)) {
+			std::printf("The game has closed. Restart the game, then restart the trainer.\n");
+			break;
+		}
+
+		if(cmd == "scan") {
 			int32_t v;
 			if(!(in >> v)) { std::printf("usage: scan <int>\n"); continue; }
 			cands = firstScan(proc, v);
@@ -186,8 +213,91 @@ int main(int argc, char** argv) {
 					kept.push_back(a);
 				}
 			}
+			if(kept.empty()) {
+				std::printf("No address holds %d right now - keeping the previous %zu candidates.\n"
+				            "Check the score on screen and try 'next' again.\n", v, cands.size());
+				continue;
+			}
 			cands.swap(kept);
 			printCandidates(proc, cands);
+		} else if(cmd == "hunt") {
+			int32_t v;
+			int seconds = 120;
+			if(!(in >> v)) { std::printf("usage: hunt <current score> [seconds]\n"); continue; }
+			in >> seconds;
+
+			std::vector<uintptr_t> start = firstScan(proc, v);
+			struct Track {
+				uintptr_t addr;
+				int32_t last;
+				int changes;
+			};
+			std::vector<Track> tracks;
+			for(uintptr_t a : start) {
+				tracks.push_back({a, v, 0});
+			}
+			std::printf("%zu candidate(s). Now just PLAY: catch 2-3 fish. Bomb hits are fine.\n", tracks.size());
+			std::printf("Watching for up to %d s...\n", seconds);
+
+			auto until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+			size_t lastTotal = 0;
+			int lastProven = -1;
+			bool found = false;
+
+			while(std::chrono::steady_clock::now() < until && !tracks.empty()) {
+				if(processExited(proc)) {
+					std::printf("The game has closed.\n");
+					break;
+				}
+
+				std::vector<Track> kept;
+				kept.reserve(tracks.size());
+				for(Track t : tracks) {
+					int32_t cur;
+					if(!readInt(proc, t.addr, cur)) {
+						continue;
+					}
+					if(cur != t.last) {
+						if(!isScoreDelta(cur - t.last)) {
+							continue;  // changed, but not like a score does
+						}
+						t.last = cur;
+						t.changes++;
+					}
+					kept.push_back(t);
+				}
+				tracks.swap(kept);
+
+				int proven = 0;
+				const Track* best = nullptr;
+				for(const Track& t : tracks) {
+					if(t.changes >= 2) {
+						proven++;
+						best = &t;
+					}
+				}
+
+				if(tracks.size() != lastTotal || proven != lastProven) {
+					std::printf("  candidates: %zu | changed like a score 2+ times: %d\n", tracks.size(), proven);
+					lastTotal = tracks.size();
+					lastProven = proven;
+				}
+
+				if(proven == 1) {
+					cands.assign(1, best->addr);
+					std::printf("FOUND the score at 0x%016llx (current value %d).\n",
+					            static_cast<unsigned long long>(best->addr), best->last);
+					std::printf("Now type:  set 9999\n");
+					found = true;
+					break;
+				}
+
+				std::this_thread::sleep_for(std::chrono::milliseconds(15));
+			}
+
+			if(!found) {
+				std::printf("Not found yet. Run 'hunt <score on screen>' again and catch a few fish.\n");
+			}
 		} else if(cmd == "list") {
 			printCandidates(proc, cands);
 		} else if(cmd == "set") {
@@ -233,7 +343,7 @@ int main(int argc, char** argv) {
 			uintptr_t a = static_cast<uintptr_t>(std::stoull(hex, nullptr, 16));
 			std::printf("  %s\n", writeInt(proc, a, v) ? "ok" : "FAILED");
 		} else if(!cmd.empty()) {
-			std::printf("commands: scan next list set freeze peek poke quit\n");
+			std::printf("commands: hunt scan next list set freeze peek poke quit\n");
 		}
 	}
 
