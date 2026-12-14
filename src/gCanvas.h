@@ -221,6 +221,8 @@ private:
 
 	bool debugmode;
 
+	bool paused;
+
 	float debugfps;
 
 	int debugframecounter;

@@ -150,6 +150,8 @@ void gCanvas::resetGame() {
 
 	score = 0;
 
+	paused = false;
+
 	cx = 200;
 	cy = 585;
 
@@ -211,6 +213,11 @@ void gCanvas::resetHazards() {
 
 void gCanvas::update() {
 	updateDebugFps();
+
+	if(paused) {
+		return;
+	}
+
 	updateCatchEffects();
 
 	if(gamestate != GAME_PLAYING) {
@@ -295,7 +302,7 @@ void gCanvas::draw() {
 		renderer->setColor(255, 205, 90, 255);
 		scorefont.drawText(starttext, startx, starty);
 
-		std::string controltext ="WASD TO MOVE";
+		std::string controltext ="WASD TO MOVE  P TO PAUSE";
 
 		float controlx = (getWidth() - scorefont.getStringWidth(controltext)) / 2.0f;
 		float controly = 420.0f;
@@ -394,6 +401,24 @@ void gCanvas::draw() {
 
 		renderer->setColor(110, 235, 210, 255);
 		scorefont.drawText(restarttext, restartx, winy + 130);
+	}
+
+	if(paused) {
+		std::string pausetext = "PAUSED";
+		float pausex = (getWidth() - titlefont.getStringWidth(pausetext)) / 2.0f;
+		float pausey = getHeight() / 2.0f;
+
+		renderer->setColor(70, 45, 20, 255);
+		titlefont.drawText(pausetext, pausex + 4, pausey + 4);
+
+		renderer->setColor(255, 220, 90, 255);
+		titlefont.drawText(pausetext, pausex, pausey);
+
+		std::string resumetext = "PRESS P TO CONTINUE";
+		float resumex = (getWidth() - scorefont.getStringWidth(resumetext)) / 2.0f;
+
+		renderer->setColor(110, 235, 210, 255);
+		scorefont.drawText(resumetext, resumex, pausey + 70);
 	}
 
 	renderer->setColor(255, 255, 255, 255);
@@ -865,6 +890,17 @@ void gCanvas::keyPressed(int key) {
 			resetGame();
 			gamestate = GAME_PLAYING;
 		}
+		return;
+	}
+
+	if(key == G_KEY_P) {
+		paused = !paused;
+		keystate = KEY_NONE;
+		gLogi("CatAndFish") << (paused ? "Paused" : "Resumed");
+		return;
+	}
+
+	if(paused) {
 		return;
 	}
 
