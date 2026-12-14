@@ -11,6 +11,8 @@
 
 #include "gCanvas.h"
 #include <cmath>
+#include <random>
+#include <string>
 
 
 gCanvas::gCanvas(gApp* root) : gBaseCanvas(root) {
@@ -140,6 +142,12 @@ void gCanvas::setup() {
 }
 
 void gCanvas::resetGame() {
+	// New random seed for every round. Later the server will receive this seed
+	// together with the player's inputs and replay the round to verify it.
+	std::random_device rd;
+	roundseed = (static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd());
+	rng.setSeed(roundseed);
+
 	score = 0;
 
 	cx = 200;
@@ -162,8 +170,8 @@ void gCanvas::resetGame() {
 	keystate = KEY_NONE;
 
 	for(int i = 0; i < fishlimit; i++) {
-		int ex = gRandom(crightlimit);
-		int cf = gRandom(counterlimit);
+		int ex = rng.nextInt(crightlimit);
+		int cf = rng.nextInt(counterlimit);
 
 		fishes[i].setFx(ex);
 		fishes[i].setFy(fy);
@@ -175,11 +183,11 @@ void gCanvas::resetGame() {
 
 		fishes[i].setCaught(false);
 
-		fishes[i].setSize(38 + gRandom(20));
+		fishes[i].setSize(38 + rng.nextInt(20));
 
 		fishes[i].setPhase(i * 0.7f);
-		fishes[i].setFlip(gRandom(2) == 0);
-		fishes[i].setImageIndex(gRandom(5));
+		fishes[i].setFlip(rng.nextInt(2) == 0);
+		fishes[i].setImageIndex(rng.nextInt(5));
 	}
 
 	resetHazards();
@@ -189,15 +197,15 @@ void gCanvas::resetHazards() {
 	for(int i = 0; i < hazardlimit; i++) {
 		if(i < bombcount) {
 			hazards[i].setType(gHazard::TYPE_BOMB);
-			hazards[i].setSize(42.0f + gRandom(10));
+			hazards[i].setSize(42.0f + rng.nextInt(10));
 		} else {
 			hazards[i].setType(gHazard::TYPE_FISHBONE);
-			hazards[i].setSize(48.0f + gRandom(10));
+			hazards[i].setSize(48.0f + rng.nextInt(10));
 		}
 
 		hazards[i].setActive(false);
 		hazards[i].setDy(0.0f);
-		hazards[i].setRespawnCounter(20 + gRandom(180));
+		hazards[i].setRespawnCounter(20 + rng.nextInt(180));
 	}
 }
 
@@ -329,13 +337,15 @@ void gCanvas::draw() {
 		}
 
 		float phase = fishes[i].getPhase();
-		float swimY = std::sin(fishanim + phase) * 8.0f;
-		float swimX = std::cos(fishanim * 1.2f + phase) * 5.0f;
 		float fishRotate = std::sin(fishanim * 2.0f + phase) * 6.0f;
 
+		float fishX;
+		float fishY;
+		getFishPosition(i, fishX, fishY);
+
 		int drawsize = static_cast<int>(fishes[i].getSize());
-		int drawx = static_cast<int>(fishes[i].getFx() + swimX);
-		int drawy = static_cast<int>(fishes[i].getFy() + swimY);
+		int drawx = static_cast<int>(fishX);
+		int drawy = static_cast<int>(fishY);
 
 		int imgindex = fishes[i].getImageIndex();
 
@@ -412,51 +422,20 @@ void gCanvas::drawDebug() {
 	scorefont.drawText("STATE: " + statestr, 20, 150);
 	scorefont.drawText("SCORE: " + gToStr(score), 20, 180);
 	scorefont.drawText("CAT X: " + gToStr(cx) + " Y: " + gToStr(cy), 20, 210);
+	scorefont.drawText("SEED: " + std::to_string(roundseed), 20, 240);
 
-	bool catmoving = (keystate & KEY_A) || (keystate & KEY_D);
-
-	float catX;
-	float catY;
-	float catW;
-	float catH;
-
-	if(catmoving && !isflying) {
-		float runsize = 85.0f;
-		catX = cx + (csize - runsize) / 2.0f;
-		catY = cy - runsize;
-		catW = runsize;
-		catH = runsize;
-	} else {
-		catX = cx;
-		catY = cy - csize;
-		catW = csize;
-		catH = csize;
-	}
-
-	float catLeft = catX + catW * 0.20f;
-	float catTop = catY + catH * 0.15f;
-	float catHitW = catW * 0.60f;
-	float catHitH = catH * 0.80f;
+	// These are the exact boxes the collision code uses.
+	HitBox cat = getCatHitbox();
 	renderer->setColor(255, 50, 50, 255);
+	gDrawRectangle(cat.left, cat.top, cat.right - cat.left, cat.bottom - cat.top, false);
 
-	gDrawRectangle(catLeft, catTop, catHitW, catHitH, false);
 	renderer->setColor(50, 255, 100, 255);
-
 	for(int i = 0; i < fishlimit; i++) {
 		if(fishes[i].getCaught()) {
 			continue;
 		}
-		float phase = fishes[i].getPhase();
-		float swimY = std::sin(fishanim + phase) * 8.0f;
-		float swimX = std::cos(fishanim * 1.2f + phase) * 5.0f;
-		float fishSize = fishes[i].getSize();
-		float fishX = fishes[i].getFx() + swimX;
-		float fishY = fishes[i].getFy() + swimY;
-		float fishLeft = fishX + fishSize * 0.10f;
-		float fishTop = fishY + fishSize * 0.10f;
-		float fishHitSize = fishSize * 0.80f;
-
-		gDrawRectangle(fishLeft, fishTop, fishHitSize, fishHitSize,false);
+		HitBox f = getFishHitbox(i);
+		gDrawRectangle(f.left, f.top, f.right - f.left, f.bottom - f.top, false);
 	}
 
 	renderer->setColor(255, 255, 255, 255);
@@ -494,7 +473,7 @@ void gCanvas::updateCharacter() {
 	if(keystate & KEY_S) {
 		cdy += 5.0f;
 	} else if(keystate & KEY_W && !isflying) {
-		cdy = -14.0f;
+		cdy = -16.0f;
 
 		jumpsound.stop();
 		jumpsound.play();
@@ -519,11 +498,8 @@ void gCanvas::updateCharacter() {
 }
 
 void gCanvas::isFlying() {
-	if(cy + ch >= cbottomlimit) {
-		isflying = false;
-	} else {
-		isflying = true;
-	}
+	// cy is the cat's feet; on the ground exactly when cy reaches the floor.
+	isflying = cy < cbottomlimit;
 }
 
 void gCanvas::updateFish() {
@@ -538,7 +514,7 @@ void gCanvas::updateFish() {
 		if(fishes[i].getFcounter() > counterlimit) {
 			fishes[i].setFdy(fishes[i].getFdy() + gravity);
 			if(fishes[i].getFy() + fh > cbottomlimit) {
-				int randomx = 40 + gRandom(crightlimit - 100);
+				int randomx = 40 + rng.nextInt(crightlimit - 100);
 				fishes[i].setFx(randomx);
 				fishes[i].setFy(cbottomlimit);
 				fishes[i].setFdy(jumpstrength);
@@ -612,10 +588,10 @@ void gCanvas::updateHazards() {
 
 			if(counter <= 0) {
 				int size = static_cast<int>(hazards[i].getSize());
-				int randomx = 40 + gRandom(crightlimit - size - 80);
+				int randomx = 40 + rng.nextInt(crightlimit - size - 80);
 				hazards[i].setX(randomx);
 				hazards[i].setY(getHeight() + size);
-				float launchspeed = -22.0f - static_cast<float>(gRandom(7));
+				float launchspeed = -22.0f - static_cast<float>(rng.nextInt(7));
 				hazards[i].setDy(launchspeed);
 				hazards[i].setActive(true);
 
@@ -635,19 +611,18 @@ void gCanvas::updateHazards() {
 		if(dy > 0.0f && hazards[i].getY() > getHeight() + hazards[i].getSize()) {
 			hazards[i].setActive(false);
 			hazards[i].setDy(0.0f);
-			hazards[i].setRespawnCounter(60 + gRandom(140));
+			hazards[i].setRespawnCounter(60 + rng.nextInt(140));
 
 			activeHazardCount--;
 		}
 	}
 }
 
-void gCanvas::checkFishCollision() {
+gCanvas::HitBox gCanvas::getCatHitbox() const {
 	bool catmoving = (keystate & KEY_A) || (keystate & KEY_D);
 
 	float catX;
 	float catY;
-
 	float catW;
 	float catH;
 
@@ -655,40 +630,64 @@ void gCanvas::checkFishCollision() {
 		float runsize = 85.0f;
 		catX = cx + (csize - runsize) / 2.0f;
 		catY = cy - runsize;
-
 		catW = runsize;
 		catH = runsize;
 	} else {
 		catX = cx;
 		catY = cy - csize;
-
 		catW = csize;
 		catH = csize;
 	}
 
-	float catLeft = catX + catW * 0.20f;
-	float catRight = catX + catW * 0.80f;
-	float catTop = catY + catH * 0.15f;
-	float catBottom = catY + catH * 0.95f;
+	HitBox box;
+	box.left = catX + catW * 0.20f;
+	box.right = catX + catW * 0.80f;
+	box.top = catY + catH * 0.15f;
+	box.bottom = catY + catH * 0.95f;
+	return box;
+}
+
+// Where fish i is drawn this frame. draw(), drawDebug() and the collision
+// check all use this, so what you see is exactly what you can catch.
+void gCanvas::getFishPosition(int i, float& x, float& y) const {
+	float phase = fishes[i].getPhase();
+	float swimY = std::sin(fishanim + phase) * 8.0f;
+	float swimX = std::cos(fishanim * 1.2f + phase) * 5.0f;
+	x = fishes[i].getFx() + swimX;
+	y = fishes[i].getFy() + swimY;
+}
+
+gCanvas::HitBox gCanvas::getFishHitbox(int i) const {
+	float x;
+	float y;
+	getFishPosition(i, x, y);
+	float size = fishes[i].getSize();
+
+	HitBox box;
+	box.left = x + size * 0.10f;
+	box.right = x + size * 0.90f;
+	box.top = y + size * 0.10f;
+	box.bottom = y + size * 0.90f;
+	return box;
+}
+
+bool gCanvas::intersects(const HitBox& a, const HitBox& b) {
+	return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
+}
+
+void gCanvas::checkFishCollision() {
+	HitBox cat = getCatHitbox();
 
 	for(int i = 0; i < fishlimit; i++) {
 		if(fishes[i].getCaught()) {
 			continue;
 		}
 
-		float phase = i * 0.8f;
-		float swimY = std::sin(fishanim + phase) * 10.0f;
-		float swimX = std::cos(fishanim * 0.7f + phase) * 3.0f;
-		float fishX = fishes[i].getFx() + swimX;
-		float fishY = fishes[i].getFy() + swimY;
-		float fishLeft = fishX + fsize * 0.10f;
-		float fishRight = fishX + fsize * 0.90f;
-		float fishTop = fishY + fsize * 0.10f;
-		float fishBottom = fishY + fsize * 0.90f;
+		if(intersects(cat, getFishHitbox(i))) {
+			float fishX;
+			float fishY;
+			getFishPosition(i, fishX, fishY);
 
-		bool collision = catRight > fishLeft && catLeft < fishRight && catBottom > fishTop && catTop < fishBottom;
-
-		if(collision) {
 			float effectX = fishX + fishes[i].getSize() / 2.0f;
 			float effectY = fishY + fishes[i].getSize() / 2.0f;
 
@@ -705,33 +704,7 @@ void gCanvas::checkFishCollision() {
 }
 
 void gCanvas::checkHazardCollision() {
-	bool catmoving = (keystate & KEY_A) || (keystate & KEY_D);
-
-	float catX;
-	float catY;
-	float catW;
-	float catH;
-
-	if(catmoving && !isflying) {
-		float runsize = 85.0f;
-
-		catX = cx + (csize - runsize) / 2.0f;
-		catY = cy - runsize;
-
-		catW = runsize;
-		catH = runsize;
-	} else {
-		catX = cx;
-		catY = cy - csize;
-
-		catW = csize;
-		catH = csize;
-	}
-
-	float catLeft = catX + catW * 0.20f;
-	float catRight = catX + catW * 0.80f;
-	float catTop = catY + catH * 0.15f;
-	float catBottom = catY + catH * 0.95f;
+	HitBox cat = getCatHitbox();
 
 	for(int i = 0; i < hazardlimit; i++) {
 		if(!hazards[i].getActive()) {
@@ -758,7 +731,7 @@ void gCanvas::checkHazardCollision() {
 			hazardBottom = hazardY + size * 0.70f;
 		}
 
-		bool collision = catRight > hazardLeft && catLeft < hazardRight	&& catBottom > hazardTop && catTop < hazardBottom;
+		bool collision = cat.right > hazardLeft && cat.left < hazardRight && cat.bottom > hazardTop && cat.top < hazardBottom;
 		if(collision) {
 			if(hazards[i].getType() == gHazard::TYPE_BOMB) {
 				score -= 5;
@@ -795,7 +768,7 @@ void gCanvas::checkHazardCollision() {
 
 			hazards[i].setActive(false);
 			hazards[i].setDy(0.0f);
-			hazards[i].setRespawnCounter(100 + gRandom(180));
+			hazards[i].setRespawnCounter(100 + rng.nextInt(180));
 		}
 	}
 }

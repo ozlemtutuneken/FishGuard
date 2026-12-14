@@ -19,9 +19,11 @@
 #include "gHazard.h"
 #include "gFont.h"
 #include "gSound.h"
+#include "gGameRng.h"
 
 #include <vector>
 #include <chrono>
+#include <cstdint>
 
 class gCanvas : public gBaseCanvas {
 
@@ -66,6 +68,18 @@ public:
 
 	void updateDebugFps();
 	void drawDebug();
+
+	struct HitBox {
+		float left;
+		float top;
+		float right;
+		float bottom;
+	};
+
+	HitBox getCatHitbox() const;
+	HitBox getFishHitbox(int i) const;
+	void getFishPosition(int i, float& x, float& y) const;
+	static bool intersects(const HitBox& a, const HitBox& b);
 
 	static const int fishlimit = 10;
 
@@ -212,6 +226,10 @@ private:
 	int debugframecounter;
 
 	std::chrono::steady_clock::time_point debuglasttime;
+
+	// Deterministic gameplay randomness. A round = (roundseed + inputs).
+	gGameRng rng;
+	uint64_t roundseed;
 
 };
 

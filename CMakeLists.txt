@@ -118,6 +118,7 @@ set(GlistApp_HEADERS
 		${APP_DIR}/src/gCanvas.h
 		${APP_DIR}/src/gFish.h
 		${APP_DIR}/src/gHazard.h
+		${APP_DIR}/src/gGameRng.h
 )
 
 add_executable(${APP_NAME}
