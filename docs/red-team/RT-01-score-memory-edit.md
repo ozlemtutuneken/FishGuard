@@ -7,7 +7,7 @@
 | **Severity** | High: any leaderboard score can be forged |
 | **Attacker skill** | Very low (free tools, about 2 minutes) |
 | **Tools** | Cheat Engine, `cheats/score_trainer` |
-| **Status** | Open, to be fixed by the `ProtectedValue<T>` defense |
+| **Status** | ✅ Reproduced on 2026-12-14 (real game). Open: to be fixed by the `ProtectedValue<T>` defense |
 
 ## 1. Summary
 
@@ -42,7 +42,7 @@ integrity checking, so the forged value is shown and accepted.
 6. Change the value to `9999`. The HUD shows **SCORE: 9999** on the next frame.
 7. Optional: tick **Active** to freeze it. Bombs no longer reduce the score.
 
-📸 *Evidence: add screenshots `docs/red-team/img/rt01-*.png` (scan results, HUD with 9999).*
+📸 *Cheat Engine evidence: to be added (`docs/red-team/img/rt01-ce-*.png`).*
 
 ## 4. Reproduction B: our own trainer (`cheats/score_trainer`)
 
@@ -77,6 +77,23 @@ address that changes by +10, −5 or −2 at least twice. The classic
 
 **Tip:** do **not** scan for `0` in the menu. Zero is everywhere: a test scan
 matched about 53 million addresses in about 400 MB of heap.
+
+### Evidence: real game, 2026-12-14
+
+`hunt 41` scanned 271 MB of heap and got 375 candidates. While the game kept running,
+every address that changed like something other than a score was dropped. The score
+was found after two real score changes (41 → 46), and `set 9999` wrote the new value:
+
+![Trainer: hunt → FOUND → set 9999](img/rt01-trainer-hunt.png)
+
+The game shows the forged value on the next frame (paused here to take the screenshot):
+
+![In-game HUD showing SCORE: 9999](img/rt01-score-9999.webp)
+
+The legitimate maximum is 100 (10 fish × 10 points), so 9999 is impossible
+without cheating. This is the first rule the server-side check will enforce.
+
+### Tool tests
 
 **Verified:** against `test_target.exe`, `scan 1337` → `next 4242` found
 exactly one address and `set 9999` changed it. In a second version of the
