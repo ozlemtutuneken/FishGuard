@@ -1,160 +1,113 @@
-# Cat & Fish
+# 🛡️ FishGuard
 
-A 2D pixel-style arcade game developed in C++ using GlistEngine.
+**Red team + blue team game security research on my own C++ game.**
 
-The player controls a cat, catches fish to earn points, and avoids bombs and fishbones while the difficulty gradually increases.
+I built [Cat & Fish](https://github.com/ozlemtutuneken/Cat-And-Fish), a 2D arcade
+game in C++ on GlistEngine. In FishGuard I **attack it like a cheater would**: I write
+my own cheat tools, document every attack in a pentest-style report, and then
+**build a layered anti-cheat** and measure which defense stops which attack.
 
-## Screenshots
+> ⚠️ **Educational project.** Every attack here targets my own game only.
+> The cheat tools are not for use against software you do not own or against
+> online games.
 
-### Gameplay
+---
 
-![Cat & Fish Gameplay](screenshots/gameplay.png)
+## 🎯 Latest result: RT-01, score forged to 9999
 
-### Main Menu
+My own external memory scanner (no Cheat Engine) attached to the running game,
+found the score in about 271 MB of heap with a **behavioral scan**, and overwrote it:
 
-![Cat & Fish Main Menu](screenshots/menu.png)
+| Trainer | Game |
+|---|---|
+| ![trainer](docs/red-team/img/rt01-trainer-hunt.png) | ![score 9999](docs/red-team/img/rt01-score-9999.webp) |
 
-### Developer Mode
+The highest legitimate score is **100**, so 9999 is impossible without cheating.
+→ Full report: [RT-01: Score manipulation via external memory editing](docs/red-team/RT-01-score-memory-edit.md)
 
-![Cat & Fish Developer Mode](screenshots/debug-mode.png)
+---
 
-## Gameplay
+## 🗺️ Roadmap
 
-- Catch a fish: **+10 points**
-- Hit a bomb: **-5 points**
-- Hit a fishbone: **-2 points**
-- Catch all fish to win
-- Hazards become more frequent as the game progresses
+```
+✅ Phase 0  Groundwork: hitbox/jump bug fixes, deterministic seeded RNG, pause
+🔴 Phase 1  Red team: write the cheats, document each one
+   ✅ RT-01  Score memory edit (external trainer, behavioral scan)
+   ⬜ RT-02  Instant win (gamestate / fish flags)
+   ⬜ RT-03  Speed hack (frame-based physics + time hooking)
+   ⬜ RT-04  God mode (assembly patch of the hazard penalty)
+   ⬜ RT-05  DLL injection
+🔵 Phase 2  Memory & process protection (ProtectedValue<T>, integrity checks,
+            debugger / module / hook detection)
+🔵 Phase 3  Online leaderboard with HMAC-signed, replay-protected submissions
+🔵 Phase 4  Server-side validation: deterministic replay (seed + inputs)
+            + ML anomaly detection
+📊 Phase 5  Detection matrix (attack × defense) and performance cost
+```
 
-## Features
+## 🧱 Planned architecture
 
-- Pixel-style 2D graphics
-- Character movement and jumping
-- Running animation
-- Randomized fish spawning
-- Dynamic fish movement
-- Bomb and fishbone hazards
-- Progressive difficulty system
-- Collision detection
-- Score system
-- Floating score effects
-- Particle effects when catching fish
-- Sound effects
-- Main menu
-- Win screen
-- Restart system
-- Developer / debug mode
-- Hitbox visualization
-- FPS display
+```
+┌──────────────────────────────────────────┐
+│  4. Server validation + ML anomaly       │  ← is this score even possible?
+├──────────────────────────────────────────┤
+│  3. Network: signed, replay-safe packets │  ← packet tampering, replays
+├──────────────────────────────────────────┤
+│  2. Process: debugger / DLL / hooks      │  ← injection, debugging
+├──────────────────────────────────────────┤
+│  1. Memory integrity (in-game)           │  ← trainers, Cheat Engine
+└──────────────────────────────────────────┘
+```
 
-## Controls
+**Why the seeded RNG matters.** All gameplay randomness goes through
+`gGameRng` (xorshift64*), seeded once per round. The same seed and the same inputs
+always produce the same round, so the server can later **re-simulate a submitted
+game and check its score** instead of trusting the client.
 
-| Key | Action |
-|-----|--------|
-| W | Jump |
-| A | Move left |
-| D | Move right |
-| S | Fall faster |
-| H | Toggle developer/debug mode |
-| Enter | Start game |
-| R | Restart after winning |
-
-## Scoring
-
-| Object | Score |
-|--------|------:|
-| Fish | +10 |
-| Bomb | -5 |
-| Fishbone | -2 |
-
-## Technical Highlights
-
-### Game State System
-
-The game uses multiple states to control the overall game flow:
-
-- Menu
-- Playing
-- Won
-
-### Collision Detection
-
-Custom collision detection is used for:
-
-- Cat vs. fish
-- Cat vs. bomb
-- Cat vs. fishbone
-
-Different hitbox sizes are used for different game objects.
-
-### Hazard System
-
-Bombs and fishbones:
-
-- Spawn from random horizontal positions
-- Launch upward from below the screen
-- Fall back down using gravity
-- Disappear after leaving the screen
-- Respawn later from a different position
-- Become more frequent as the player progresses
-
-### Fish System
-
-Fish have randomized:
-
-- Positions
-- Sizes
-- Sprite variants
-- Animation phases
-- Directions
-
-Fish can also reappear from different positions.
-
-### Developer Mode
-
-Press `H` during gameplay to enable developer mode.
-
-Developer mode displays:
-
-- FPS
-- Current game state
-- Score
-- Player coordinates
-- Collision hitboxes
-
-This mode was created to make collision and gameplay debugging easier during development.
-
-## Technologies
-
-- C++
-- GlistEngine
-- OpenGL-based rendering
-- CMake
-- Eclipse CDT
-
-## Project Structure
+## 📁 Repository layout
 
 ```text
-Cat-And-Fish/
-├── assets/
-│   ├── fonts/
-│   ├── images/
-│   │   └── oyun/
-│   │       ├── background/
-│   │       ├── character/
-│   │       └── hazards/
-│   └── sounds/
-│
-├── src/
-│   ├── gApp.cpp
-│   ├── gApp.h
-│   ├── gCanvas.cpp
-│   ├── gCanvas.h
-│   ├── gFish.cpp
-│   ├── gFish.h
-│   ├── gHazard.cpp
-│   ├── gHazard.h
-│   └── main.cpp
-│
-├── CMakeLists.txt
-└── README.md
+FishGuard/
+├── src/                  The game (Cat & Fish), plus gGameRng.h
+├── cheats/               🔴 Red team tools (educational)
+│   └── score_trainer/    External memory scanner/writer (RT-01)
+├── docs/
+│   └── red-team/         Pentest-style finding reports + evidence
+├── assets/               Sprites, sounds, fonts
+├── run.ps1               Build/run helper
+└── CMakeLists.txt
+```
+
+## ▶️ Build & run (Windows)
+
+Requires [GlistEngine](https://github.com/GlistEngine/GlistEngine) with this repo
+placed in `glist/myglistapps/`.
+
+```powershell
+.\run.ps1 -Build                          # build the game and run it
+.\cheats\score_trainer\build.ps1          # build the RT-01 trainer
+```
+
+## 🎮 The game
+
+Catch fish (+10), avoid bombs (−5) and fishbones (−2). Catch all 10 fish to win.
+
+| Key | Action |
+|---|---|
+| A / D | Move |
+| W | Jump |
+| S | Fall faster |
+| P | Pause |
+| H | Developer mode (FPS, state, seed, hitboxes) |
+| Enter / R | Start / restart |
+
+![Gameplay](screenshots/gameplay.png)
+
+## 🛠️ Tech
+
+C++ · GlistEngine (OpenGL) · Win32 API (`VirtualQueryEx`, `ReadProcessMemory`,
+`WriteProcessMemory`) · CMake · Clang
+
+---
+
+*Author: Özlem Tütüneken, Software Engineering student (İstanbul Aydın University).*
