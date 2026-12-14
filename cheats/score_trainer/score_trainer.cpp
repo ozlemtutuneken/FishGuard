@@ -1,0 +1,242 @@
+/*
+ * score_trainer.cpp
+ *
+ * FishGuard - Red Team Tool #1: external memory trainer
+ *
+ * EDUCATIONAL USE ONLY. Written to attack our own game (Cat & Fish /
+ * FishGuard) so that we can later build and measure defenses against it.
+ * Do not use it against software you do not own.
+ *
+ * How it works (the same idea as Cheat Engine's value scan):
+ *   1. Find the game process by its exe name and open it with
+ *      read/write access to its memory.
+ *   2. "scan <v>": walk every committed, private, read-write memory region
+ *      (the heap, where `new gCanvas` lives) and remember every 4-byte
+ *      aligned int equal to <v>. Usually thousands of hits.
+ *   3. Change the value in the game (catch a fish), then "next <v>": keep only
+ *      the addresses that now hold the new value. Repeat until 1 is left.
+ *   4. "set <v>" writes the new value with WriteProcessMemory.
+ *
+ * Commands:
+ *   scan <int>             first scan
+ *   next <int>             filter candidates by new value
+ *   list                   show candidates (max 20)
+ *   set <int>              write value to all candidates (if <= 10)
+ *   freeze <int> <sec>     keep writing value for <sec> seconds
+ *   peek <hexaddr> [n]     dump n ints starting at address (neighbors!)
+ *   poke <hexaddr> <int>   write one int at any address
+ *   quit
+ */
+
+#include <windows.h>
+#include <tlhelp32.h>
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+static DWORD findProcess(const char* exename) {
+	HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+	if(snap == INVALID_HANDLE_VALUE) {
+		return 0;
+	}
+
+	PROCESSENTRY32 pe;
+	pe.dwSize = sizeof(pe);
+	DWORD pid = 0;
+
+	if(Process32First(snap, &pe)) {
+		do {
+			if(_stricmp(pe.szExeFile, exename) == 0) {
+				pid = pe.th32ProcessID;
+				break;
+			}
+		} while(Process32Next(snap, &pe));
+	}
+
+	CloseHandle(snap);
+	return pid;
+}
+
+static bool isScannable(const MEMORY_BASIC_INFORMATION& mbi) {
+	return mbi.State == MEM_COMMIT
+		&& mbi.Type == MEM_PRIVATE
+		&& (mbi.Protect & 0xFF) == PAGE_READWRITE
+		&& !(mbi.Protect & PAGE_GUARD);
+}
+
+static std::vector<uintptr_t> firstScan(HANDLE proc, int32_t value) {
+	std::vector<uintptr_t> hits;
+
+	SYSTEM_INFO si;
+	GetSystemInfo(&si);
+	uintptr_t addr = reinterpret_cast<uintptr_t>(si.lpMinimumApplicationAddress);
+	uintptr_t end = reinterpret_cast<uintptr_t>(si.lpMaximumApplicationAddress);
+
+	MEMORY_BASIC_INFORMATION mbi;
+	std::vector<uint8_t> buffer;
+	size_t regions = 0;
+	size_t bytes = 0;
+
+	while(addr < end && VirtualQueryEx(proc, reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == sizeof(mbi)) {
+		if(isScannable(mbi)) {
+			buffer.resize(mbi.RegionSize);
+			SIZE_T got = 0;
+			if(ReadProcessMemory(proc, mbi.BaseAddress, buffer.data(), mbi.RegionSize, &got)) {
+				uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+				for(size_t i = 0; i + sizeof(int32_t) <= got; i += sizeof(int32_t)) {
+					int32_t v;
+					std::memcpy(&v, &buffer[i], sizeof(v));
+					if(v == value) {
+						hits.push_back(base + i);
+					}
+				}
+				regions++;
+				bytes += got;
+			}
+		}
+		addr = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+	}
+
+	std::printf("Scanned %zu regions (%.1f MB).\n", regions, bytes / (1024.0 * 1024.0));
+	return hits;
+}
+
+static bool readInt(HANDLE proc, uintptr_t addr, int32_t& out) {
+	SIZE_T got = 0;
+	return ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(addr), &out, sizeof(out), &got) && got == sizeof(out);
+}
+
+static bool writeInt(HANDLE proc, uintptr_t addr, int32_t value) {
+	SIZE_T written = 0;
+	return WriteProcessMemory(proc, reinterpret_cast<LPVOID>(addr), &value, sizeof(value), &written) && written == sizeof(value);
+}
+
+static void printCandidates(HANDLE proc, const std::vector<uintptr_t>& cands) {
+	std::printf("%zu candidate(s).\n", cands.size());
+	size_t shown = cands.size() < 20 ? cands.size() : 20;
+	for(size_t i = 0; i < shown; i++) {
+		int32_t v = 0;
+		readInt(proc, cands[i], v);
+		std::printf("  [%zu] 0x%016llx = %d\n", i, static_cast<unsigned long long>(cands[i]), v);
+	}
+	if(cands.size() > shown) {
+		std::printf("  ... change the value in game and use 'next <value>'\n");
+	}
+}
+
+int main(int argc, char** argv) {
+	const char* exename = (argc > 1) ? argv[1] : "GlistApp.exe";
+
+	std::printf("FishGuard score trainer (educational, own game only)\n");
+	std::printf("Target process: %s\n", exename);
+
+	DWORD pid = findProcess(exename);
+	if(pid == 0) {
+		std::printf("Process not found. Start the game first.\n");
+		return 1;
+	}
+
+	HANDLE proc = OpenProcess(PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION | PROCESS_QUERY_INFORMATION, FALSE, pid);
+	if(!proc) {
+		std::printf("OpenProcess failed (error %lu).\n", GetLastError());
+		return 1;
+	}
+	std::printf("Attached to PID %lu. Type 'scan <score>' to begin.\n", pid);
+
+	std::vector<uintptr_t> cands;
+	std::string line;
+
+	while(true) {
+		std::printf("> ");
+		std::fflush(stdout);
+		if(!std::getline(std::cin, line)) {
+			break;
+		}
+
+		// Some shells prepend a UTF-8 BOM when piping input; drop it.
+		if(line.size() >= 3 && line.compare(0, 3, "\xEF\xBB\xBF") == 0) {
+			line.erase(0, 3);
+		}
+
+		std::istringstream in(line);
+		std::string cmd;
+		in >> cmd;
+
+		if(cmd == "quit" || cmd == "exit") {
+			break;
+		} else if(cmd == "scan") {
+			int32_t v;
+			if(!(in >> v)) { std::printf("usage: scan <int>\n"); continue; }
+			cands = firstScan(proc, v);
+			printCandidates(proc, cands);
+		} else if(cmd == "next") {
+			int32_t v;
+			if(!(in >> v)) { std::printf("usage: next <int>\n"); continue; }
+			std::vector<uintptr_t> kept;
+			for(uintptr_t a : cands) {
+				int32_t cur;
+				if(readInt(proc, a, cur) && cur == v) {
+					kept.push_back(a);
+				}
+			}
+			cands.swap(kept);
+			printCandidates(proc, cands);
+		} else if(cmd == "list") {
+			printCandidates(proc, cands);
+		} else if(cmd == "set") {
+			int32_t v;
+			if(!(in >> v)) { std::printf("usage: set <int>\n"); continue; }
+			if(cands.empty() || cands.size() > 10) {
+				std::printf("Refusing: %zu candidates. Narrow down with 'next' first.\n", cands.size());
+				continue;
+			}
+			for(uintptr_t a : cands) {
+				std::printf("  0x%016llx <- %d : %s\n", static_cast<unsigned long long>(a), v, writeInt(proc, a, v) ? "ok" : "FAILED");
+			}
+		} else if(cmd == "freeze") {
+			int32_t v;
+			int seconds;
+			if(!(in >> v >> seconds) || cands.empty() || cands.size() > 10) {
+				std::printf("usage: freeze <int> <seconds>  (needs 1-10 candidates)\n");
+				continue;
+			}
+			std::printf("Freezing at %d for %d s...\n", v, seconds);
+			auto until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+			while(std::chrono::steady_clock::now() < until) {
+				for(uintptr_t a : cands) {
+					writeInt(proc, a, v);
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(10));
+			}
+			std::printf("Done.\n");
+		} else if(cmd == "peek") {
+			std::string hex;
+			int n = 8;
+			in >> hex >> n;
+			uintptr_t a = static_cast<uintptr_t>(std::stoull(hex, nullptr, 16));
+			for(int i = 0; i < n; i++) {
+				int32_t v = 0;
+				bool ok = readInt(proc, a + i * 4, v);
+				std::printf("  0x%016llx (+%2d) = %s%d\n", static_cast<unsigned long long>(a + i * 4), i * 4, ok ? "" : "?? ", v);
+			}
+		} else if(cmd == "poke") {
+			std::string hex;
+			int32_t v;
+			if(!(in >> hex >> v)) { std::printf("usage: poke <hexaddr> <int>\n"); continue; }
+			uintptr_t a = static_cast<uintptr_t>(std::stoull(hex, nullptr, 16));
+			std::printf("  %s\n", writeInt(proc, a, v) ? "ok" : "FAILED");
+		} else if(!cmd.empty()) {
+			std::printf("commands: scan next list set freeze peek poke quit\n");
+		}
+	}
+
+	CloseHandle(proc);
+	return 0;
+}

@@ -1,0 +1,18 @@
+# cheats/ — Red Team tools
+
+> **Educational use only.** Everything in this folder attacks **our own game**
+> (Cat & Fish / FishGuard) so that the defenses in `anticheat/` can be built and
+> measured against real attacks. Do not use these tools against software you do
+> not own or online games: that breaks their terms of service and may be illegal.
+
+| Tool | Attack | Report |
+|---|---|---|
+| `score_trainer/` | External memory scan + write (`ReadProcessMemory` / `WriteProcessMemory`) | [RT-01](../docs/red-team/RT-01-score-memory-edit.md) |
+
+## Build
+
+```powershell
+.\cheats\score_trainer\build.ps1
+```
+
+Built `.exe` files are git-ignored.
