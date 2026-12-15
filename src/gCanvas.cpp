@@ -403,7 +403,7 @@ void gCanvas::draw() {
 		scorefont.drawText(restarttext, restartx, winy + 130);
 	}
 
-	if(paused) {
+	if(paused && gamestate == GAME_PLAYING) {
 		std::string pausetext = "PAUSED";
 		float pausex = (getWidth() - titlefont.getStringWidth(pausetext)) / 2.0f;
 		float pausey = getHeight() / 2.0f;
