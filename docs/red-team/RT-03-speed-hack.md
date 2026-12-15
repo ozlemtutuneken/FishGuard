@@ -7,7 +7,7 @@
 | **Severity** | Medium: breaks any time-based scoring/leaderboard and makes the game trivial |
 | **Attacker skill** | Low–medium (one int64 memory write) |
 | **Tools** | `cheats/score_trainer` (`speed`) |
-| **Status** | ✅ Mechanism verified 2026-12-15 (test harness). Real-game repro pending. Open. |
+| **Status** | ✅ Reproduced on 2026-12-15 (real game, 59 → 183 FPS). Open: to be fixed by delta-time physics + Phase 2 checks |
 
 ## 1. Summary
 
@@ -65,7 +65,19 @@ budget to `4098360 ns` at the one matching address and its measured FPS rose fro
 ~43 to ~79, then `speed 1` restored it and the FPS fell back. The exact `16393442`
 value matched **exactly one** address, so the scan is clean.
 
-📸 *Real-game evidence (debug FPS via `H`, before/after): to be added (`docs/red-team/img/rt03-*.png`).*
+### Evidence: real game, 2026-12-15
+
+Debug overlay (`H`) before the hack — the FPS cap holds at ~60:
+
+![Before: FPS 59](img/rt03-before-59fps.webp)
+
+After `speed 3`, the FPS cap tripled and the whole game ran ~3× faster — fast
+enough to clear every fish in seconds:
+
+![After: FPS 183](img/rt03-after-183fps.webp)
+
+**59 → 183 FPS is ~3.1×**, matching `speed 3`. One int64 write to the engine's
+frame budget controlled the entire game's speed.
 
 ## 4. Impact
 
