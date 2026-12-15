@@ -7,7 +7,7 @@
 | **Severity** | High: removes the only downside in the game; with RT-02 the game is fully controlled |
 | **Attacker skill** | Medium (reading x86-64, patching code at runtime) |
 | **Tools** | `cheats/score_trainer` (`godmode`); x64dbg for the manual method |
-| **Status** | ✅ Verified 2026-12-15 (bytes patched to NOP and restored). Open. |
+| **Status** | ✅ Reproduced 2026-12-15 (real game; bytes patched to NOP and restored). Open: to be fixed by Phase 2 code-integrity checks |
 
 ## 1. Summary
 
@@ -59,7 +59,16 @@ How it works:
 after `godmode` it read `0x89909090` (`90 90 90 …`) at both sites; after
 `godmode off` it was `0x89FBC083` again. So the live code was patched and restored.
 
-📸 *Real-game evidence (hit bombs, score does not drop): to be added (`docs/red-team/img/rt04-*.png`).*
+### Evidence: real game, 2026-12-15
+
+`godmode` patched both penalty instructions in the running game:
+
+![trainer god mode on](img/rt04-trainer-godmode.png)
+
+With god mode on, the cat can sit in a cluster of bombs and the score stays put
+(here **90**) — every bomb contact that would normally cost −5 does nothing:
+
+![cat surrounded by bombs, score unchanged](img/rt04-bombs-no-damage.webp)
 
 ## 4. Reproduction B — x64dbg (manual, to read the assembly yourself)
 
