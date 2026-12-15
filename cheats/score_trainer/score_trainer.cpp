@@ -26,6 +26,9 @@
  *                          to pause the game. Default 120 s.
  *   list                   show candidates (max 20)
  *   set <int>              write value to all candidates (if <= 10)
+ *   setoff <off> <int>     write <int> at (candidate + <off> bytes). After the
+ *                          score is found, 'setoff 4 2' sets gamestate=WON (RT-02):
+ *                          gamestate sits 4 bytes after score in memory.
  *   freeze <int> <sec>     keep writing value for <sec> seconds
  *   peek <hexaddr> [n]     dump n ints starting at address (neighbors!)
  *   poke <hexaddr> <int>   write one int at any address
@@ -310,6 +313,20 @@ int main(int argc, char** argv) {
 			for(uintptr_t a : cands) {
 				std::printf("  0x%016llx <- %d : %s\n", static_cast<unsigned long long>(a), v, writeInt(proc, a, v) ? "ok" : "FAILED");
 			}
+		} else if(cmd == "setoff") {
+			int off;
+			int32_t v;
+			if(!(in >> off >> v)) { std::printf("usage: setoff <byte offset> <int>\n"); continue; }
+			if(cands.size() != 1) {
+				std::printf("Need exactly 1 candidate (found via hunt/next). Have %zu.\n", cands.size());
+				continue;
+			}
+			uintptr_t a = cands[0] + off;
+			int32_t before = 0;
+			readInt(proc, a, before);
+			std::printf("  0x%016llx (+%d) was %d -> %s\n",
+			            static_cast<unsigned long long>(a), off, before,
+			            writeInt(proc, a, v) ? "ok" : "FAILED");
 		} else if(cmd == "freeze") {
 			int32_t v;
 			int seconds;
@@ -343,7 +360,7 @@ int main(int argc, char** argv) {
 			uintptr_t a = static_cast<uintptr_t>(std::stoull(hex, nullptr, 16));
 			std::printf("  %s\n", writeInt(proc, a, v) ? "ok" : "FAILED");
 		} else if(!cmd.empty()) {
-			std::printf("commands: hunt scan next list set freeze peek poke quit\n");
+			std::printf("commands: hunt scan next list set setoff freeze peek poke quit\n");
 		}
 	}
 

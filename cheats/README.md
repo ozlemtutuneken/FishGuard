@@ -8,6 +8,7 @@
 | Tool | Attack | Report |
 |---|---|---|
 | `score_trainer/` | External memory scan + write (`ReadProcessMemory` / `WriteProcessMemory`) | [RT-01](../docs/red-team/RT-01-score-memory-edit.md) |
+| `score_trainer/` | Instant win: write `gamestate` next to the score (`setoff`) | [RT-02](../docs/red-team/RT-02-instant-win.md) |
 
 ## Build
 

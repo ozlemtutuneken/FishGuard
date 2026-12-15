@@ -112,7 +112,7 @@ no memory, and then by `int gamestate;`. After you have found the score address:
 ```
 
 One of the neighbors should be `1` (GAME_PLAYING). What happens if you
-`poke` it to `2` (GAME_WON)? Write that down as **RT-02**.
+`poke` it to `2` (GAME_WON)? This is **RT-02** (see RT-02-instant-win.md).
 
 ## 6. Impact
 
