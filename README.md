@@ -35,7 +35,7 @@ The highest legitimate score is **100**, so 9999 is impossible without cheating.
    ✅ RT-01  Score memory edit (external trainer, behavioral scan)
    ✅ RT-02  Instant win (gamestate memory edit)
    ✅ RT-03  Speed hack (engine frame-budget edit)
-   ⬜ RT-04  God mode (assembly patch of the hazard penalty)
+   ✅ RT-04  God mode (NOP the hazard-penalty code)
    ⬜ RT-05  DLL injection
 🔵 Phase 2  Memory & process protection (ProtectedValue<T>, integrity checks,
             debugger / module / hook detection)

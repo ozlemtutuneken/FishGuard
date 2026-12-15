@@ -35,6 +35,11 @@
  *                          per-frame budget is an int64 of ~16393442 ns
  *                          (1e9/61). Dividing it by <mult> raises the FPS cap
  *                          and speeds the whole game up. 'speed 1' restores.
+ *   godmode [off]          GOD MODE (code patch). Finds the two hazard-penalty
+ *                          instructions in the code (add eax,-5 / add eax,-2
+ *                          inside a load-score / store-score pair) and NOPs
+ *                          them, so bombs and fishbones stop reducing the score.
+ *                          'godmode off' restores the original bytes.
  *   peek <hexaddr> [n]     dump n ints starting at address (neighbors!)
  *   poke <hexaddr> <int>   write one int at any address
  *   quit
@@ -51,6 +56,8 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <array>
+#include <map>
 #include <vector>
 
 static DWORD findProcess(const char* exename) {
@@ -81,6 +88,58 @@ static bool isScannable(const MEMORY_BASIC_INFORMATION& mbi) {
 		&& mbi.Type == MEM_PRIVATE
 		&& (mbi.Protect & 0xFF) == PAGE_READWRITE
 		&& !(mbi.Protect & PAGE_GUARD);
+}
+
+static bool isExecutable(const MEMORY_BASIC_INFORMATION& mbi) {
+	if(mbi.State != MEM_COMMIT) return false;
+	DWORD p = mbi.Protect & 0xFF;
+	return p == PAGE_EXECUTE || p == PAGE_EXECUTE_READ
+	    || p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY;
+}
+
+// Write bytes into a (possibly read-only, executable) code page: temporarily
+// make it writable, write, restore protection, flush the instruction cache.
+static bool patchBytes(HANDLE proc, uintptr_t addr, const uint8_t* data, size_t len) {
+	DWORD oldProt = 0;
+	if(!VirtualProtectEx(proc, reinterpret_cast<LPVOID>(addr), len, PAGE_EXECUTE_READWRITE, &oldProt)) {
+		return false;
+	}
+	SIZE_T written = 0;
+	bool ok = WriteProcessMemory(proc, reinterpret_cast<LPVOID>(addr), data, len, &written) && written == len;
+	DWORD tmp = 0;
+	VirtualProtectEx(proc, reinterpret_cast<LPVOID>(addr), len, oldProt, &tmp);
+	FlushInstructionCache(proc, reinterpret_cast<LPCVOID>(addr), len);
+	return ok;
+}
+
+// Scan executable code regions for the 3-byte instruction `add eax, imm8`
+// (opcode 83 C0 imm8) that is wrapped by  mov eax,[rcx+disp32] (8B 81 ..)
+// and  mov [rcx+disp32],eax (89 81 ..). That is exactly `score -= imm`.
+static std::vector<uintptr_t> findScorePenalty(HANDLE proc, uint8_t imm8) {
+	std::vector<uintptr_t> hits;
+	SYSTEM_INFO si; GetSystemInfo(&si);
+	uintptr_t addr = reinterpret_cast<uintptr_t>(si.lpMinimumApplicationAddress);
+	uintptr_t end = reinterpret_cast<uintptr_t>(si.lpMaximumApplicationAddress);
+	MEMORY_BASIC_INFORMATION mbi;
+	std::vector<uint8_t> buf;
+	while(addr < end && VirtualQueryEx(proc, reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == sizeof(mbi)) {
+		if(isExecutable(mbi)) {
+			buf.resize(mbi.RegionSize);
+			SIZE_T got = 0;
+			if(ReadProcessMemory(proc, mbi.BaseAddress, buf.data(), mbi.RegionSize, &got)) {
+				uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+				for(size_t i = 6; i + 9 <= got; i++) {
+					if(buf[i] == 0x83 && buf[i+1] == 0xC0 && buf[i+2] == imm8
+					   && buf[i-6] == 0x8B && buf[i-5] == 0x81      // mov eax,[rcx+disp32]
+					   && buf[i+3] == 0x89 && buf[i+4] == 0x81) {   // mov [rcx+disp32],eax
+						hits.push_back(base + i);
+					}
+				}
+			}
+		}
+		addr = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+	}
+	return hits;
 }
 
 static const int64_t ENGINE_FRAME_BUDGET_NS = 1000000000LL / 61;  // default targettimestep
@@ -220,6 +279,7 @@ int main(int argc, char** argv) {
 
 	std::vector<uintptr_t> cands;
 	std::vector<uintptr_t> speedcands;  // engine frame-budget addresses (speed hack)
+	std::map<uintptr_t, std::array<uint8_t,3>> godmodeSites;  // addr -> original bytes
 	std::string line;
 
 	while(true) {
@@ -389,6 +449,45 @@ int main(int argc, char** argv) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(10));
 			}
 			std::printf("Done.\n");
+		} else if(cmd == "godmode") {
+			std::string arg;
+			in >> arg;
+			struct Site { uint8_t imm; const char* name; };
+			Site sites[] = { {0xFB, "bomb (-5)"}, {0xFE, "fishbone (-2)"} };
+			if(arg == "off") {
+				int restored = 0;
+				if(godmodeSites.empty()) {
+					std::printf("God mode was not active in this session.\n");
+				} else {
+					for(auto& kv : godmodeSites) {
+						if(patchBytes(proc, kv.first, kv.second.data(), 3)) restored++;
+					}
+					std::printf("Restored %d original instruction(s). Hazards hurt again.\n", restored);
+					godmodeSites.clear();
+				}
+				continue;
+			}
+			int patched = 0;
+			for(const Site& st : sites) {
+				std::vector<uintptr_t> found = findScorePenalty(proc, st.imm);
+				if(found.empty()) {
+					std::printf("  %s: instruction not found (already patched, or different build).\n", st.name);
+					continue;
+				}
+				for(uintptr_t a : found) {
+					uint8_t orig[3] = {0,0,0};
+					ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(a), orig, 3, nullptr);
+					uint8_t nop[3] = {0x90, 0x90, 0x90};
+					if(patchBytes(proc, a, nop, 3)) {
+						godmodeSites[a] = {orig[0], orig[1], orig[2]};
+						patched++;
+						std::printf("  %s: NOPed add instruction at 0x%016llx\n", st.name, static_cast<unsigned long long>(a));
+					}
+				}
+			}
+			if(patched > 0) {
+				std::printf("God mode ON: %d penalty instruction(s) disabled. Bombs/fishbones no longer hurt.\n", patched);
+			}
 		} else if(cmd == "speed") {
 			double mult;
 			if(!(in >> mult) || mult <= 0) { std::printf("usage: speed <multiplier>  (e.g. speed 3, speed 1 to restore)\n"); continue; }
@@ -431,7 +530,7 @@ int main(int argc, char** argv) {
 			uintptr_t a = static_cast<uintptr_t>(std::stoull(hex, nullptr, 16));
 			std::printf("  %s\n", writeInt(proc, a, v) ? "ok" : "FAILED");
 		} else if(!cmd.empty()) {
-			std::printf("commands: hunt scan next list set setoff freeze speed peek poke quit\n");
+			std::printf("commands: hunt scan next list set setoff freeze speed godmode peek poke quit\n");
 		}
 	}
 

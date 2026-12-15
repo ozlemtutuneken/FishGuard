@@ -10,6 +10,7 @@
 | `score_trainer/` | External memory scan + write (`ReadProcessMemory` / `WriteProcessMemory`) | [RT-01](../docs/red-team/RT-01-score-memory-edit.md) |
 | `score_trainer/` | Instant win: write `gamestate` next to the score (`setoff`) | [RT-02](../docs/red-team/RT-02-instant-win.md) |
 | `score_trainer/` | Speed hack: shrink the engine frame budget (`speed`) | [RT-03](../docs/red-team/RT-03-speed-hack.md) |
+| `score_trainer/` | God mode: NOP the hazard-penalty code (`godmode`) | [RT-04](../docs/red-team/RT-04-god-mode.md) |
 
 ## Build
 
