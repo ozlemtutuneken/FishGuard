@@ -7,7 +7,7 @@
 | **Severity** | High: the win condition can be forced, skipping all gameplay |
 | **Attacker skill** | Very low (builds directly on RT-01) |
 | **Tools** | `cheats/score_trainer` (`peek`, `poke`, `setoff`) |
-| **Status** | ⬜ Open, to be fixed by the Phase 2 state/integrity defenses |
+| **Status** | ✅ Reproduced on 2026-12-15 (real game). Open: to be fixed by the Phase 2 state/integrity defenses |
 
 ## 1. Summary
 
@@ -59,7 +59,21 @@ explicit addresses.
 (`score` then `state`, like `score` then `gamestate`). `hunt 1337` found the score,
 `setoff 4 2` wrote the neighbor, and the target reported `WON via poke! state = 2`.
 
-📸 *Evidence from the real game: to be added (`docs/red-team/img/rt02-*.png`).*
+### Evidence: real game, 2026-12-15
+
+After `hunt` found the score, `peek` showed the neighbor 4 bytes later holding
+`1` (PLAYING) — exactly as predicted from the source layout:
+
+![peek shows gamestate=1 at score+4](img/rt02-peek-neighbor.png)
+
+`setoff 4 2` wrote `2` (WON). The game jumped straight to the win screen with
+**score 50** and most fish still on screen — the win was never earned:
+
+![YOU WIN with score 50 and fish still on screen](img/rt02-you-win.webp)
+
+*(Finding while reproducing: poking the state while the game was paused made the
+PAUSED and WON overlays draw on top of each other. That was a drawing bug in the
+pause feature — the overlay now only draws during active play.)*
 
 ## 4. Impact
 
