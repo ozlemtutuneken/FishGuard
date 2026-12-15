@@ -30,6 +30,11 @@
  *                          score is found, 'setoff 4 2' sets gamestate=WON (RT-02):
  *                          gamestate sits 4 bytes after score in memory.
  *   freeze <int> <sec>     keep writing value for <sec> seconds
+ *   speed <mult>           SPEED HACK. The game is frame-capped and its physics
+ *                          are per-frame, so game speed == FPS. The engine's
+ *                          per-frame budget is an int64 of ~16393442 ns
+ *                          (1e9/61). Dividing it by <mult> raises the FPS cap
+ *                          and speeds the whole game up. 'speed 1' restores.
  *   peek <hexaddr> [n]     dump n ints starting at address (neighbors!)
  *   poke <hexaddr> <int>   write one int at any address
  *   quit
@@ -76,6 +81,46 @@ static bool isScannable(const MEMORY_BASIC_INFORMATION& mbi) {
 		&& mbi.Type == MEM_PRIVATE
 		&& (mbi.Protect & 0xFF) == PAGE_READWRITE
 		&& !(mbi.Protect & PAGE_GUARD);
+}
+
+static const int64_t ENGINE_FRAME_BUDGET_NS = 1000000000LL / 61;  // default targettimestep
+
+static bool readI64(HANDLE proc, uintptr_t addr, int64_t& out) {
+	SIZE_T got = 0;
+	return ReadProcessMemory(proc, reinterpret_cast<LPCVOID>(addr), &out, sizeof(out), &got) && got == sizeof(out);
+}
+
+static bool writeI64(HANDLE proc, uintptr_t addr, int64_t value) {
+	SIZE_T w = 0;
+	return WriteProcessMemory(proc, reinterpret_cast<LPVOID>(addr), &value, sizeof(value), &w) && w == sizeof(value);
+}
+
+static std::vector<uintptr_t> scanInt64(HANDLE proc, int64_t value) {
+	std::vector<uintptr_t> hits;
+	SYSTEM_INFO si;
+	GetSystemInfo(&si);
+	uintptr_t addr = reinterpret_cast<uintptr_t>(si.lpMinimumApplicationAddress);
+	uintptr_t end = reinterpret_cast<uintptr_t>(si.lpMaximumApplicationAddress);
+	MEMORY_BASIC_INFORMATION mbi;
+	std::vector<uint8_t> buffer;
+	while(addr < end && VirtualQueryEx(proc, reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == sizeof(mbi)) {
+		if(isScannable(mbi)) {
+			buffer.resize(mbi.RegionSize);
+			SIZE_T got = 0;
+			if(ReadProcessMemory(proc, mbi.BaseAddress, buffer.data(), mbi.RegionSize, &got)) {
+				uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
+				for(size_t i = 0; i + sizeof(int64_t) <= got; i += sizeof(int64_t)) {
+					int64_t v;
+					std::memcpy(&v, &buffer[i], sizeof(v));
+					if(v == value) {
+						hits.push_back(base + i);
+					}
+				}
+			}
+		}
+		addr = reinterpret_cast<uintptr_t>(mbi.BaseAddress) + mbi.RegionSize;
+	}
+	return hits;
 }
 
 static std::vector<uintptr_t> firstScan(HANDLE proc, int32_t value) {
@@ -174,6 +219,7 @@ int main(int argc, char** argv) {
 	std::printf("Attached to PID %lu. Type 'hunt <score on screen>' to begin.\n", pid);
 
 	std::vector<uintptr_t> cands;
+	std::vector<uintptr_t> speedcands;  // engine frame-budget addresses (speed hack)
 	std::string line;
 
 	while(true) {
@@ -343,6 +389,31 @@ int main(int argc, char** argv) {
 				std::this_thread::sleep_for(std::chrono::milliseconds(10));
 			}
 			std::printf("Done.\n");
+		} else if(cmd == "speed") {
+			double mult;
+			if(!(in >> mult) || mult <= 0) { std::printf("usage: speed <multiplier>  (e.g. speed 3, speed 1 to restore)\n"); continue; }
+			if(speedcands.empty()) {
+				speedcands = scanInt64(proc, ENGINE_FRAME_BUDGET_NS);
+				std::printf("Found %zu frame-budget value(s) (= %lld ns).\n",
+				            speedcands.size(), static_cast<long long>(ENGINE_FRAME_BUDGET_NS));
+			}
+			if(speedcands.empty()) {
+				std::printf("Could not find the engine frame budget. Is this the game, at default 60 FPS?\n");
+				continue;
+			}
+			if(speedcands.size() > 20) {
+				std::printf("Too many matches (%zu); refusing to write to avoid corruption.\n", speedcands.size());
+				speedcands.clear();
+				continue;
+			}
+			int64_t newbudget = static_cast<int64_t>(ENGINE_FRAME_BUDGET_NS / mult);
+			if(newbudget < 1) newbudget = 1;
+			int ok = 0;
+			for(uintptr_t a : speedcands) {
+				if(writeI64(proc, a, newbudget)) ok++;
+			}
+			std::printf("Set frame budget to %lld ns at %d/%zu address(es). ~%.1fx speed (FPS cap ~%.0f).\n",
+			            static_cast<long long>(newbudget), ok, speedcands.size(), mult, 1e9 / newbudget);
 		} else if(cmd == "peek") {
 			std::string hex;
 			int n = 8;
@@ -360,7 +431,7 @@ int main(int argc, char** argv) {
 			uintptr_t a = static_cast<uintptr_t>(std::stoull(hex, nullptr, 16));
 			std::printf("  %s\n", writeInt(proc, a, v) ? "ok" : "FAILED");
 		} else if(!cmd.empty()) {
-			std::printf("commands: hunt scan next list set setoff freeze peek poke quit\n");
+			std::printf("commands: hunt scan next list set setoff freeze speed peek poke quit\n");
 		}
 	}
 

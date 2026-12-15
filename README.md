@@ -33,8 +33,8 @@ The highest legitimate score is **100**, so 9999 is impossible without cheating.
 ✅ Phase 0  Groundwork: hitbox/jump bug fixes, deterministic seeded RNG, pause
 🔴 Phase 1  Red team: write the cheats, document each one
    ✅ RT-01  Score memory edit (external trainer, behavioral scan)
-   ⬜ RT-02  Instant win (gamestate / fish flags)
-   ⬜ RT-03  Speed hack (frame-based physics + time hooking)
+   ✅ RT-02  Instant win (gamestate memory edit)
+   ✅ RT-03  Speed hack (engine frame-budget edit)
    ⬜ RT-04  God mode (assembly patch of the hazard penalty)
    ⬜ RT-05  DLL injection
 🔵 Phase 2  Memory & process protection (ProtectedValue<T>, integrity checks,
